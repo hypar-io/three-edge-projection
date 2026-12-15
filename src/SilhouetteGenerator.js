@@ -1,8 +1,7 @@
-import { Path64, Clipper, FillRule } from 'clipper2-js';
+import { Paths64, Clipper, FillRule } from 'clipper2-js';
 import { ShapeGeometry, Vector3, Shape, Vector2, Triangle, ShapeUtils, BufferGeometry } from 'three';
 import { compressPoints } from './utils/compressPoints.js';
 import { simplifyPolygon } from './utils/simplifyPolygon.js';
-import { triangleIsInsidePaths } from './utils/triangleIsInsidePaths.js';
 import { getSizeSortedTriList } from './utils/getSizeSortedTriList.js';
 import { getTriCount } from './utils/geometryUtils.js';
 
@@ -14,6 +13,12 @@ const _center = /* @__PURE__ */ new Vector3();
 const _vec = /* @__PURE__ */ new Vector3();
 
 function convertPathToGeometry( path, scale ) {
+
+	if ( ! path || path.length === 0 ) {
+
+		return new ShapeGeometry( [] ).rotateX( Math.PI / 2 );
+
+	}
 
 	const vector2s = path.map( points => {
 
@@ -43,6 +48,12 @@ function convertPathToGeometry( path, scale ) {
 }
 
 function convertPathToLineSegments( path, scale ) {
+
+	if ( ! path || path.length === 0 ) {
+
+		return new BufferGeometry().setFromPoints( [] );
+
+	}
 
 	const arr = [];
 	path.forEach( points => {
@@ -145,6 +156,19 @@ export class SilhouetteGenerator {
 	}
 
 	/**
+	 * Perform a boolean union of two Clipper path sets. Can be overridden to customize
+	 * how Clipper64 executes each merge.
+	 * @param {Paths64} a
+	 * @param {Paths64} b
+	 * @returns {Paths64}
+	 */
+	unionPaths( a, b ) {
+
+		return Clipper.Union( a, b, FillRule.NonZero );
+
+	}
+
+	/**
 	 * Generate the silhouette geometry with a promise-style API.
 	 * @async
 	 * @param {BufferGeometry} geometry
@@ -207,30 +231,67 @@ export class SilhouetteGenerator {
 		const posAttr = geometry.attributes.position;
 		const triCount = getTriCount( geometry );
 		let overallPath = null;
-		let compressionCounter = 0;
-		const COMPRESSION_INTERVAL = 20; // compress every N triangles instead of every triangle
+		let layer = [];
+		let nextLayer = [];
+		let nextIndex = 0;
 
 		const triList = sortTriangles ?
 			getSizeSortedTriList( geometry ) :
 			new Array( triCount ).fill().map( ( v, i ) => i );
 
+		const getActivePaths = () => {
+
+			if ( overallPath !== null ) {
+
+				return overallPath;
+
+			}
+
+			const active = new Paths64();
+			for ( let j = 0; j < nextLayer.length; j ++ ) {
+
+				const paths = nextLayer[ j ];
+				for ( let k = 0; k < paths.length; k ++ ) {
+
+					active.push( paths[ k ] );
+
+				}
+
+			}
+
+			for ( let j = nextIndex; j < layer.length; j ++ ) {
+
+				const paths = layer[ j ];
+				for ( let k = 0; k < paths.length; k ++ ) {
+
+					active.push( paths[ k ] );
+
+				}
+
+			}
+
+			return active;
+
+		};
+
 		const handle = {
 
 			getGeometry() {
 
+				const activePath = getActivePaths();
 				if ( output === OUTPUT_MESH ) {
 
-					return convertPathToGeometry( overallPath, intScalar );
+					return convertPathToGeometry( activePath, intScalar );
 
 				} else if ( output === OUTPUT_LINE_SEGMENTS ) {
 
-					return convertPathToLineSegments( overallPath, intScalar );
+					return convertPathToLineSegments( activePath, intScalar );
 
 				} else {
 
 					return [
-						convertPathToGeometry( overallPath, intScalar ),
-						convertPathToLineSegments( overallPath, intScalar ),
+						convertPathToGeometry( activePath, intScalar ),
+						convertPathToLineSegments( activePath, intScalar ),
 					];
 
 				}
@@ -238,7 +299,7 @@ export class SilhouetteGenerator {
 			},
 			getPolygons() {
 
-				return convertPathToPolygons( overallPath, intScalar );
+				return convertPathToPolygons( getActivePaths(), intScalar );
 
 			}
 
@@ -302,75 +363,30 @@ export class SilhouetteGenerator {
 			_vec.subVectors( c, _center ).normalize();
 			c.addScaledVector( _vec, extendMultiplier );
 
-			// create the path
-			const path = new Path64();
-			path.push( Clipper.makePath( [
-				a.x * intScalar, a.z * intScalar,
-				b.x * intScalar, b.z * intScalar,
-				c.x * intScalar, c.z * intScalar,
-			] ) );
+			// wind each projected triangle counter-clockwise in (x, z)
+			const signedArea = ( b.x - a.x ) * ( c.z - a.z ) - ( b.z - a.z ) * ( c.x - a.x );
+			const coords = signedArea < 0 ?
+				[
+					a.x * intScalar, a.z * intScalar,
+					c.x * intScalar, c.z * intScalar,
+					b.x * intScalar, b.z * intScalar,
+				] :
+				[
+					a.x * intScalar, a.z * intScalar,
+					b.x * intScalar, b.z * intScalar,
+					c.x * intScalar, c.z * intScalar,
+				];
 
-			a.multiplyScalar( intScalar );
-			b.multiplyScalar( intScalar );
-			c.multiplyScalar( intScalar );
-			if ( overallPath && triangleIsInsidePaths( _tri, overallPath ) ) {
-
-				continue;
-
-			}
-
-			// perform union
-			if ( overallPath === null ) {
-
-				overallPath = path;
-
-			} else {
-
-				overallPath = Clipper.Union( overallPath, path, FillRule.NonZero );
-				compressionCounter ++;
-
-				// apply RDP simplification if enabled (reduces point count for faster subsequent unions)
-				if ( this.simplifyTolerance !== null && this.simplifyTolerance > 0 ) {
-
-					const toleranceInIntSpace = this.simplifyTolerance * intScalar;
-					const simplifiedPaths = new Path64();
-					for ( let i = 0; i < overallPath.length; i ++ ) {
-
-						const originalPath = overallPath[ i ];
-						if ( originalPath.length > 2 ) {
-
-							const simplified = simplifyPolygon( originalPath, toleranceInIntSpace );
-							simplifiedPaths.push( Clipper.makePath( simplified.flatMap( p => [ p.x, p.y ] ) ) );
-
-						} else {
-
-							simplifiedPaths.push( originalPath );
-
-						}
-
-					}
-
-					overallPath = simplifiedPaths;
-
-				}
-
-				// only compress periodically to avoid expensive operations on every iteration
-				if ( compressionCounter >= COMPRESSION_INTERVAL ) {
-
-					overallPath.forEach( path => compressPoints( path ) );
-					compressionCounter = 0;
-
-				}
-
-			}
+			const paths = new Paths64();
+			paths.push( Clipper.makePath( coords ) );
+			layer.push( paths );
 
 			const delta = performance.now() - time;
 			if ( delta > iterationTime ) {
 
 				if ( onProgress ) {
 
-					const progress = ti / triCount;
-					onProgress( progress, handle );
+					onProgress( 0, handle );
 
 				}
 
@@ -381,10 +397,94 @@ export class SilhouetteGenerator {
 
 		}
 
-		// final compression pass to clean up any remaining points
-		if ( overallPath ) {
+		// union neighbors in pairs, then the results in pairs, until one outline remains
+		const totalUnions = Math.max( 1, layer.length - 1 );
+		let completedUnions = 0;
+		while ( layer.length > 1 ) {
 
-			overallPath.forEach( path => compressPoints( path ) );
+			nextLayer = [];
+			nextIndex = 0;
+
+			for ( let i = 0; i < layer.length; i += 2 ) {
+
+				if ( i + 1 < layer.length ) {
+
+					nextLayer.push( this.unionPaths( layer[ i ], layer[ i + 1 ] ) );
+					completedUnions ++;
+
+				} else {
+
+					nextLayer.push( layer[ i ] );
+
+				}
+
+				nextIndex = i + 2;
+
+				const delta = performance.now() - time;
+				if ( delta > iterationTime ) {
+
+					if ( onProgress ) {
+
+						const progress = completedUnions / totalUnions;
+						onProgress( progress, handle );
+
+					}
+
+					yield;
+					time = performance.now();
+
+				}
+
+			}
+
+			layer = nextLayer;
+			nextLayer = [];
+			nextIndex = 0;
+
+		}
+
+		overallPath = layer.length === 1 ? layer[ 0 ] : new Paths64();
+
+		// final compression pass to clean up duplicate and collinear points
+		overallPath.forEach( path => compressPoints( path ) );
+
+		// apply RDP simplification if enabled
+		if ( this.simplifyTolerance !== null && this.simplifyTolerance > 0 ) {
+
+			const toleranceInIntSpace = this.simplifyTolerance * intScalar;
+			const simplifiedPaths = new Paths64();
+			for ( let i = 0; i < overallPath.length; i ++ ) {
+
+				const originalPath = overallPath[ i ];
+				if ( originalPath.length > 2 ) {
+
+					const simplified = simplifyPolygon( originalPath, toleranceInIntSpace );
+					if ( simplified.length > 2 ) {
+
+						simplifiedPaths.push( Clipper.makePath( simplified.flatMap( p => [ p.x, p.y ] ) ) );
+
+					}
+
+				}
+
+			}
+
+			overallPath = simplifiedPaths;
+
+		} else {
+
+			const validPaths = new Paths64();
+			for ( let i = 0; i < overallPath.length; i ++ ) {
+
+				if ( overallPath[ i ].length > 2 ) {
+
+					validPaths.push( overallPath[ i ] );
+
+				}
+
+			}
+
+			overallPath = validPaths;
 
 		}
 
