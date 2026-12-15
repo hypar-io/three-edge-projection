@@ -60,7 +60,7 @@ describe( 'public utility exports', () => {
 
 		// Line at y = 0 from x = -2 to x = 2 passes underneath [-1, 1]
 		const line = new Line3( new Vector3( - 2, 0, 0 ), new Vector3( 2, 0, 0 ) );
-		const edgesBvh = new LineObjectsBVH( [ line ], { targetLeafSize: 10, strategy: SAH } );
+		const edgesBvh = new LineObjectsBVH( [ line ], { maxLeafSize: 10, strategy: SAH } );
 		expect( edgesBvh.lines ).toHaveLength( 1 );
 
 		const hiddenOverlaps = [[]];

@@ -12,6 +12,31 @@ const _normal = /* @__PURE__ */ new Vector3();
 const _center = /* @__PURE__ */ new Vector3();
 const _vec = /* @__PURE__ */ new Vector3();
 
+function getSignedArea( points ) {
+
+	if ( points.length < 3 ) {
+
+		return 0;
+
+	}
+
+	const ox = points[ 0 ].x;
+	const oy = points[ 0 ].y;
+	let area = 0;
+	for ( let i = 1; i < points.length - 1; i ++ ) {
+
+		const ax = points[ i ].x - ox;
+		const ay = points[ i ].y - oy;
+		const bx = points[ i + 1 ].x - ox;
+		const by = points[ i + 1 ].y - oy;
+		area += ax * by - bx * ay;
+
+	}
+
+	return area * 0.5;
+
+}
+
 function convertPathToGeometry( path, scale ) {
 
 	if ( ! path || path.length === 0 ) {
@@ -231,9 +256,10 @@ export class SilhouetteGenerator {
 		const posAttr = geometry.attributes.position;
 		const triCount = getTriCount( geometry );
 		let overallPath = null;
-		let layer = [];
-		let nextLayer = [];
-		let nextIndex = 0;
+		// Power-of-two carry slots keep peak buffered paths at O(log N) while executing
+		// the same balanced pairwise union tree as a level-by-level merge.
+		const slots = [];
+		let cachedPreview = null;
 
 		const triList = sortTriangles ?
 			getSizeSortedTriList( geometry ) :
@@ -247,30 +273,23 @@ export class SilhouetteGenerator {
 
 			}
 
-			const active = new Paths64();
-			for ( let j = 0; j < nextLayer.length; j ++ ) {
+			if ( cachedPreview !== null ) {
 
-				const paths = nextLayer[ j ];
-				for ( let k = 0; k < paths.length; k ++ ) {
-
-					active.push( paths[ k ] );
-
-				}
+				return cachedPreview;
 
 			}
 
-			for ( let j = nextIndex; j < layer.length; j ++ ) {
+			let preview = null;
+			for ( let j = 0; j < slots.length; j ++ ) {
 
-				const paths = layer[ j ];
-				for ( let k = 0; k < paths.length; k ++ ) {
-
-					active.push( paths[ k ] );
-
-				}
+				const slot = slots[ j ];
+				if ( ! slot ) continue;
+				preview = preview === null ? slot : this.unionPaths( preview, slot );
 
 			}
 
-			return active;
+			cachedPreview = preview ?? new Paths64();
+			return cachedPreview;
 
 		};
 
@@ -377,16 +396,27 @@ export class SilhouetteGenerator {
 					c.x * intScalar, c.z * intScalar,
 				];
 
-			const paths = new Paths64();
-			paths.push( Clipper.makePath( coords ) );
-			layer.push( paths );
+			let cur = new Paths64();
+			cur.push( Clipper.makePath( coords ) );
+
+			let level = 0;
+			while ( slots[ level ] ) {
+
+				cur = this.unionPaths( slots[ level ], cur );
+				slots[ level ] = null;
+				level ++;
+
+			}
+
+			slots[ level ] = cur;
+			cachedPreview = null;
 
 			const delta = performance.now() - time;
 			if ( delta > iterationTime ) {
 
 				if ( onProgress ) {
 
-					onProgress( 0, handle );
+					onProgress( ( ti + 1 ) / ( triCount + 1 ), handle );
 
 				}
 
@@ -397,35 +427,45 @@ export class SilhouetteGenerator {
 
 		}
 
-		// union neighbors in pairs, then the results in pairs, until one outline remains
-		const totalUnions = Math.max( 1, layer.length - 1 );
-		let completedUnions = 0;
-		while ( layer.length > 1 ) {
+		// Fold remaining power-of-two slots from smallest to largest into one outline
+		let activeSlotCount = 0;
+		for ( let i = 0; i < slots.length; i ++ ) {
 
-			nextLayer = [];
-			nextIndex = 0;
+			if ( slots[ i ] ) activeSlotCount ++;
 
-			for ( let i = 0; i < layer.length; i += 2 ) {
+		}
 
-				if ( i + 1 < layer.length ) {
+		const finalMerges = Math.max( 0, activeSlotCount - 1 );
+		let completedFinalMerges = 0;
+		let acc = null;
+		for ( let i = 0; i < slots.length; i ++ ) {
 
-					nextLayer.push( this.unionPaths( layer[ i ], layer[ i + 1 ] ) );
-					completedUnions ++;
+			const slot = slots[ i ];
+			if ( ! slot ) continue;
 
-				} else {
+			slots[ i ] = null;
+			if ( acc === null ) {
 
-					nextLayer.push( layer[ i ] );
+				acc = slot;
 
-				}
+			} else {
 
-				nextIndex = i + 2;
+				acc = this.unionPaths( acc, slot );
+				completedFinalMerges ++;
+
+			}
+
+			slots[ i ] = acc;
+			cachedPreview = null;
+
+			if ( completedFinalMerges > 0 ) {
 
 				const delta = performance.now() - time;
 				if ( delta > iterationTime ) {
 
 					if ( onProgress ) {
 
-						const progress = completedUnions / totalUnions;
+						const progress = ( triCount + completedFinalMerges / finalMerges ) / ( triCount + 1 );
 						onProgress( progress, handle );
 
 					}
@@ -437,13 +477,11 @@ export class SilhouetteGenerator {
 
 			}
 
-			layer = nextLayer;
-			nextLayer = [];
-			nextIndex = 0;
+			slots[ i ] = null;
 
 		}
 
-		overallPath = layer.length === 1 ? layer[ 0 ] : new Paths64();
+		overallPath = acc ?? new Paths64();
 
 		// final compression pass to clean up duplicate and collinear points
 		overallPath.forEach( path => compressPoints( path ) );
@@ -458,10 +496,16 @@ export class SilhouetteGenerator {
 				const originalPath = overallPath[ i ];
 				if ( originalPath.length > 2 ) {
 
+					const origArea = getSignedArea( originalPath );
 					const simplified = simplifyPolygon( originalPath, toleranceInIntSpace );
 					if ( simplified.length > 2 ) {
 
-						simplifiedPaths.push( Clipper.makePath( simplified.flatMap( p => [ p.x, p.y ] ) ) );
+						const simpArea = getSignedArea( simplified );
+						if ( ( origArea > 0 && simpArea > 0 ) || ( origArea < 0 && simpArea < 0 ) ) {
+
+							simplifiedPaths.push( Clipper.makePath( simplified.flatMap( p => [ p.x, p.y ] ) ) );
+
+						}
 
 					}
 

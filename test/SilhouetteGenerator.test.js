@@ -1,16 +1,11 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { NodeIO } from '@gltf-transform/core';
-import { EXTMeshoptCompression, KHRONOS_EXTENSIONS } from '@gltf-transform/extensions';
-import { MeshoptDecoder } from 'meshoptimizer';
 import { Clipper, FillRule, Paths64 } from 'clipper2-js';
 import {
 	BoxGeometry,
 	BufferAttribute,
 	BufferGeometry,
 	CircleGeometry,
-	Matrix4,
-	Quaternion,
 	Triangle,
 	Vector3,
 } from 'three';
@@ -21,6 +16,7 @@ import {
 	OUTPUT_MESH,
 	SilhouetteGenerator,
 } from '../src/index.js';
+import { loadMergedGeometry } from '../test-silhouette.js';
 
 const __dirname = fileURLToPath( new URL( '.', import.meta.url ) );
 
@@ -151,95 +147,6 @@ function referenceSequentialUnion( geometry, intScalar = 1e9 ) {
 	}
 
 	return ( overallPath ?? [] ).map( loop => loop.map( p => ( { x: p.x / intScalar, y: p.y / intScalar } ) ) );
-
-}
-
-async function loadGlbGeometry( glbPath ) {
-
-	const io = new NodeIO()
-		.registerExtensions( [ ...KHRONOS_EXTENSIONS, EXTMeshoptCompression ] )
-		.registerDependencies( { 'meshopt.decoder': MeshoptDecoder } );
-	const doc = await io.read( glbPath );
-	const geoms = [];
-	const t = new Vector3();
-	const q = new Quaternion();
-	const s = new Vector3();
-
-	const compose = node => {
-
-		const m = node.getMatrix();
-		if ( m ) return new Matrix4().fromArray( m );
-		t.fromArray( node.getTranslation() ?? [ 0, 0, 0 ] );
-		q.fromArray( node.getRotation() ?? [ 0, 0, 0, 1 ] );
-		s.fromArray( node.getScale() ?? [ 1, 1, 1 ] );
-		return new Matrix4().compose( t, q, s );
-
-	};
-
-	const walk = ( node, parentMatrix ) => {
-
-		const worldMatrix = new Matrix4().multiplyMatrices( parentMatrix, compose( node ) );
-		const mesh = node.getMesh();
-		if ( mesh ) {
-
-			for ( const prim of mesh.listPrimitives() ) {
-
-				const posAttr = prim.getAttribute( 'POSITION' );
-				if ( ! posAttr ) continue;
-				const g = new BufferGeometry();
-				const count = posAttr.getCount();
-				const positions = new Float32Array( count * 3 );
-				const el = [ 0, 0, 0 ];
-				for ( let i = 0; i < count; i ++ ) {
-
-					posAttr.getElement( i, el );
-					positions[ i * 3 ] = el[ 0 ];
-					positions[ i * 3 + 1 ] = el[ 1 ];
-					positions[ i * 3 + 2 ] = el[ 2 ];
-
-				}
-
-				g.setAttribute( 'position', new BufferAttribute( positions, 3, false ) );
-				const idxAttr = prim.getIndices();
-				if ( idxAttr ) {
-
-					const arr = idxAttr.getArray();
-					if ( arr && arr.length > 0 ) {
-
-						g.setIndex( new BufferAttribute( new Uint32Array( arr ), 1 ) );
-
-					}
-
-				}
-
-				g.applyMatrix4( worldMatrix );
-				geoms.push( g );
-
-			}
-
-		}
-
-		for ( const child of node.listChildren() ) {
-
-			walk( child, worldMatrix );
-
-		}
-
-	};
-
-	for ( const scene of doc.getRoot().listScenes() ) {
-
-		for ( const child of scene.listChildren() ) {
-
-			walk( child, new Matrix4() );
-
-		}
-
-	}
-
-	const merged = mergeGeometries( geoms, false );
-	geoms.forEach( g => g.dispose() );
-	return merged;
 
 }
 
@@ -393,9 +300,9 @@ describe( 'SilhouetteGenerator', () => {
 
 	} );
 
-	it( 'yields valid progress handles and invokes unionPaths N - 1 times for N triangles.', () => {
+	it( 'invokes unionPaths N - 1 times for N triangles and yields unioned progress previews.', () => {
 
-		// 16-segment circle = 16 upward triangles -> 15 pairwise unions
+		// 16-segment circle = 16 upward triangles -> 15 pairwise unions when preview is not requested
 		const circle = new CircleGeometry( 1, 16 );
 		circle.rotateX( - Math.PI / 2 );
 
@@ -412,17 +319,16 @@ describe( 'SilhouetteGenerator', () => {
 
 		const progressValues = [];
 		const result = runGenerator( generator, circle, {
-			onProgress: ( progress, handle ) => {
+			onProgress: ( progress ) => {
 
 				progressValues.push( progress );
-				expect( handle.getPolygons().length ).toBeGreaterThan( 0 );
-				expect( handle.getGeometry() ).toBeDefined();
 
 			},
 		} );
 
 		expect( unionCalls ).toBe( 15 );
 		expect( progressValues.length ).toBeGreaterThan( 0 );
+		expect( progressValues[ 0 ] ).toBeGreaterThan( 0 );
 		for ( let i = 1; i < progressValues.length; i ++ ) {
 
 			expect( progressValues[ i ] ).toBeGreaterThanOrEqual( progressValues[ i - 1 ] );
@@ -433,16 +339,36 @@ describe( 'SilhouetteGenerator', () => {
 		const expectedArea = 8 * Math.sin( Math.PI / 8 );
 		expect( signedArea( result.userData.silhouettePaths[ 0 ] ) ).toBeCloseTo( expectedArea, 4 );
 
+		// When onProgress calls handle.getPolygons()/getGeometry(), interim output must be a unioned
+		// silhouette (connected wedges merge into 1 loop instead of unmerged overlapping triangles).
+		const previewGen = new SilhouetteGenerator();
+		previewGen.iterationTime = 0;
+		let checkedPreviews = 0;
+		runGenerator( previewGen, circle, {
+			onProgress: ( progress, handle ) => {
+
+				const polygons = handle.getPolygons();
+				expect( polygons ).toHaveLength( 1 );
+				expect( signedArea( polygons[ 0 ] ) ).toBeGreaterThan( 0 );
+				const geom = handle.getGeometry();
+				expect( geom.index.count ).toBeGreaterThan( 0 );
+				geom.dispose();
+				checkedPreviews ++;
+
+			},
+		} );
+		expect( checkedPreviews ).toBeGreaterThan( 0 );
+
 	} );
 
-	it( 'generates a silhouette for test/Potted_Tree.glb with pairwise union.', async () => {
+	it( 'generates a silhouette for test/Potted_Tree.glb without winding-inverted holes.', async () => {
 
 		const glbPath = join( __dirname, 'Potted_Tree.glb' );
-		const geometry = await loadGlbGeometry( glbPath );
+		const geometry = await loadMergedGeometry( glbPath );
 		geometry.computeBoundingBox();
 
 		const generator = new SilhouetteGenerator();
-		generator.output = OUTPUT_LINE_SEGMENTS;
+		generator.output = OUTPUT_MESH;
 		generator.simplifyTolerance = 0.001;
 		generator.iterationTime = Infinity;
 
@@ -450,8 +376,14 @@ describe( 'SilhouetteGenerator', () => {
 		const paths = result.userData.silhouettePaths;
 
 		expect( paths.length ).toBeGreaterThan( 0 );
+		// Potted_Tree.glb has one connected outer silhouette; simplification must not invert
+		// tiny CW holes into spurious CCW solid loops.
+		const solidLoops = paths.filter( loop => signedArea( loop ) > 0 );
+		expect( solidLoops ).toHaveLength( 1 );
+
 		const totalArea = paths.reduce( ( sum, loop ) => sum + signedArea( loop ), 0 );
 		expect( totalArea ).toBeGreaterThan( 0 );
+		expect( result.index.count ).toBeGreaterThan( 0 );
 
 		const bounds = pathsBounds( paths );
 		expect( bounds.minX ).toBeCloseTo( geometry.boundingBox.min.x, 1 );
