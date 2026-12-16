@@ -6,3 +6,5 @@ export { simplifyPolygon } from './utils/simplifyPolygon.js';
 export { LineObjectsBVH } from './utils/LineObjectsBVH.js';
 export { bvhcastEdges } from './utils/bvhcastEdges.js';
 export { overlapsToLines } from './utils/overlapUtils.js';
+export { ScanlineQueue } from './utils/ScanlineQueue.js';
+export { trimHiddenLines } from './utils/trimHiddenLines.js';

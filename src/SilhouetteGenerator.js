@@ -1,6 +1,7 @@
-import { Paths64, Clipper, FillRule } from 'clipper2-js';
+import { Paths64, Clipper, Clipper64, ClipType, FillRule, PathType } from 'clipper2-js';
 import { ShapeGeometry, Vector3, Shape, Vector2, Triangle, ShapeUtils, BufferGeometry } from 'three';
 import { compressPoints } from './utils/compressPoints.js';
+import { ScanlineQueue } from './utils/ScanlineQueue.js';
 import { getSizeSortedTriList } from './utils/getSizeSortedTriList.js';
 import { getTriCount } from './utils/geometryUtils.js';
 
@@ -157,13 +158,31 @@ export class SilhouetteGenerator {
 	/**
 	 * Perform a boolean union of two Clipper path sets. Can be overridden to customize
 	 * how Clipper64 executes each merge.
+	 *
+	 * Same result as `Clipper.Union( a, b, FillRule.NonZero )`, but the sweep keeps its
+	 * pending heights in a `ScanlineQueue` heap instead of clipper2-js's sorted array, which
+	 * re-sorts on every insert and dominates the time on outlines with many points. The heap
+	 * goes in through clipper2-js's private `_scanlineList` field, so `clipper2-js` is pinned to
+	 * an exact version; if that field is ever missing, the stock list is used.
 	 * @param {Paths64} a
 	 * @param {Paths64} b
 	 * @returns {Paths64}
 	 */
 	unionPaths( a, b ) {
 
-		return Clipper.Union( a, b, FillRule.NonZero );
+		const clipper = new Clipper64();
+		if ( '_scanlineList' in clipper ) {
+
+			clipper._scanlineList = new ScanlineQueue();
+
+		}
+
+		clipper.addPaths( a, PathType.Subject );
+		clipper.addPaths( b, PathType.Clip );
+
+		const result = new Paths64();
+		clipper.execute( ClipType.Union, FillRule.NonZero, result );
+		return result;
 
 	}
 
