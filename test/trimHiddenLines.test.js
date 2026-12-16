@@ -47,10 +47,13 @@ describe( 'trimHiddenLines', () => {
 
 	} );
 
-	it( 'drops vertical lines and returns empty geometry when nothing is left.', () => {
+	it( 'drops vertical lines and returns empty position attribute when nothing is left.', () => {
 
-		const result = trimHiddenLines( lineGeometry( [ 0.5, - 1, 0.5, 0.5, 1, 0.5 ] ), floor() );
-		expect( result.getAttribute( 'position' ) ).toBeUndefined();
+		const vertical = trimHiddenLines( lineGeometry( [ 0.5, - 1, 0.5, 0.5, 1, 0.5 ] ), floor() );
+		expect( vertical.getAttribute( 'position' ).count ).toBe( 0 );
+
+		const empty = trimHiddenLines( new BufferGeometry(), floor() );
+		expect( empty.getAttribute( 'position' ).count ).toBe( 0 );
 
 		const hidden = trimHiddenLines( lineGeometry( [ 0.2, - 1, 0.5, 0.8, - 1, 0.5 ] ), floor() );
 		expect( hidden.getAttribute( 'position' ).count ).toBe( 0 );

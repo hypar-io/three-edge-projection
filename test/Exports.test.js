@@ -1,45 +1,21 @@
 import { BufferGeometry, DoubleSide, Line3, Mesh, MeshBasicMaterial, PlaneGeometry, Vector3 } from 'three';
 import { MeshBVH, SAH } from 'three-mesh-bvh';
-import {
-	simplifyPolygon,
-	LineObjectsBVH,
-	bvhcastEdges,
-	overlapsToLines,
-} from '../src/index.js';
-import { simplifyPolygon as deepSimplifyPolygon } from '../src/utils/simplifyPolygon.js';
-import { LineObjectsBVH as deepLineObjectsBVH } from '../src/utils/LineObjectsBVH.js';
-import { bvhcastEdges as deepBvhcastEdges } from '../src/utils/bvhcastEdges.js';
-import { overlapsToLines as deepOverlapsToLines } from '../src/utils/overlapUtils.js';
+import * as entry from '../src/index.js';
+import { trimHiddenLines as deepTrimHiddenLines } from '../src/utils/trimHiddenLines.js';
+import { LineObjectsBVH } from '../src/utils/LineObjectsBVH.js';
+import { bvhcastEdges } from '../src/utils/bvhcastEdges.js';
+import { overlapsToLines } from '../src/utils/overlapUtils.js';
 
-describe( 'public utility exports', () => {
+describe( 'package exports and deep utility imports', () => {
 
-	it( 're-exports the four utilities from the package entry and preserves deep imports.', () => {
+	it( 'exports trimHiddenLines from the package entry and leaves internal utilities on deep imports.', () => {
 
-		expect( simplifyPolygon ).toBe( deepSimplifyPolygon );
-		expect( LineObjectsBVH ).toBe( deepLineObjectsBVH );
-		expect( bvhcastEdges ).toBe( deepBvhcastEdges );
-		expect( overlapsToLines ).toBe( deepOverlapsToLines );
-
-	} );
-
-	it( 'simplifyPolygon simplifies collinear points while keeping corners.', () => {
-
-		const points = [
-			{ x: 0, y: 0 },
-			{ x: 0.5, y: 0.0001 },
-			{ x: 1, y: 0 },
-			{ x: 1, y: 1 },
-		];
-
-		const result = simplifyPolygon( points, 0.01 );
-		expect( result ).toEqual( [
-			{ x: 0, y: 0 },
-			{ x: 1, y: 0 },
-			{ x: 1, y: 1 },
-		] );
-
-		const short = [ { x: 0, y: 0 }, { x: 1, y: 1 } ];
-		expect( simplifyPolygon( short, 0.01 ) ).toEqual( short );
+		expect( entry.trimHiddenLines ).toBe( deepTrimHiddenLines );
+		expect( entry.simplifyPolygon ).toBeUndefined();
+		expect( entry.LineObjectsBVH ).toBeUndefined();
+		expect( entry.bvhcastEdges ).toBeUndefined();
+		expect( entry.overlapsToLines ).toBeUndefined();
+		expect( entry.ScanlineQueue ).toBeUndefined();
 
 	} );
 

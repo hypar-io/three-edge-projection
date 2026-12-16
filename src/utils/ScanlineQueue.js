@@ -6,7 +6,8 @@
  *
  * clipper2-js has no public hook for this: `SilhouetteGenerator.unionPaths` swaps it into a
  * `Clipper64`'s private `_scanlineList` field, which clipper2-js only calls `clear`, `add`
- * and `pollLast` on. That is why `clipper2-js` is pinned to an exact version.
+ * and `pollLast` on. If that field is ever missing, `unionPaths` falls back to the stock list
+ * and `test/ScanlineQueue.test.js` catches the regression.
  */
 export class ScanlineQueue {
 

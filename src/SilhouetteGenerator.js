@@ -162,8 +162,8 @@ export class SilhouetteGenerator {
 	 * Same result as `Clipper.Union( a, b, FillRule.NonZero )`, but the sweep keeps its
 	 * pending heights in a `ScanlineQueue` heap instead of clipper2-js's sorted array, which
 	 * re-sorts on every insert and dominates the time on outlines with many points. The heap
-	 * goes in through clipper2-js's private `_scanlineList` field, so `clipper2-js` is pinned to
-	 * an exact version; if that field is ever missing, the stock list is used.
+	 * goes in through clipper2-js's private `_scanlineList` field; if that field is ever
+	 * missing, the stock list is used (`test/ScanlineQueue.test.js` checks that the heap runs).
 	 * @param {Paths64} a
 	 * @param {Paths64} b
 	 * @returns {Paths64}

@@ -1,5 +1,6 @@
 import { Clipper, FillRule, Paths64 } from 'clipper2-js';
-import { ScanlineQueue, SilhouetteGenerator } from '../src/index.js';
+import { SilhouetteGenerator } from '../src/index.js';
+import { ScanlineQueue } from '../src/utils/ScanlineQueue.js';
 
 describe( 'ScanlineQueue', () => {
 

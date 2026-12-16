@@ -15,29 +15,37 @@ const DEFAULT_LIFT = 1e-6;
  *
  * Segments that are vertical (a point from above) are dropped, as are zero-length pieces.
  * Both geometries are read in their own space: no world transform is applied.
+ *
+ * Building the occluder BVH (`new MeshBVH( triangles )`) mutates `triangles` in place by
+ * adding or reordering its index buffer; clone `triangles` first if you need its index
+ * untouched.
  * @param {BufferGeometry} lines Line-segment geometry: each consecutive vertex pair is one segment.
- * @param {BufferGeometry} triangles The occluding triangle geometry.
+ * @param {BufferGeometry} triangles The occluding triangle geometry (its index buffer may be added or reordered in place).
  * @param {Object} [options]
  * @param {number} [options.lift=1e-6] How far each segment is raised before testing, so a line lying on a surface is not hidden by it.
- * @returns {BufferGeometry} The visible parts, with a `position` attribute only.
+ * @returns {BufferGeometry} The visible parts, always with a `position` attribute (empty when nothing is visible).
  */
 export function trimHiddenLines( lines, triangles, options = {} ) {
 
 	const { lift = DEFAULT_LIFT } = options;
 	const position = lines.getAttribute( 'position' );
 	const edges = [];
-	for ( let i = 0; i + 1 < position.count; i += 2 ) {
+	if ( position ) {
 
-		const edge = new Line3();
-		edge.start.fromBufferAttribute( position, i );
-		edge.end.fromBufferAttribute( position, i + 1 );
-		edge.start.y += lift;
-		edge.end.y += lift;
+		for ( let i = 0; i + 1 < position.count; i += 2 ) {
 
-		// a vertical line is a point from above
-		if ( edge.start.x !== edge.end.x || edge.start.z !== edge.end.z ) {
+			const edge = new Line3();
+			edge.start.fromBufferAttribute( position, i );
+			edge.end.fromBufferAttribute( position, i + 1 );
+			edge.start.y += lift;
+			edge.end.y += lift;
 
-			edges.push( edge );
+			// a vertical line is a point from above
+			if ( edge.start.x !== edge.end.x || edge.start.z !== edge.end.z ) {
+
+				edges.push( edge );
+
+			}
 
 		}
 
@@ -45,7 +53,7 @@ export function trimHiddenLines( lines, triangles, options = {} ) {
 
 	if ( edges.length === 0 ) {
 
-		return new BufferGeometry();
+		return new BufferGeometry().setAttribute( 'position', new BufferAttribute( new Float32Array( 0 ), 3 ) );
 
 	}
 
