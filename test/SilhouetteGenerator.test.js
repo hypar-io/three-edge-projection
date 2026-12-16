@@ -340,11 +340,20 @@ describe( 'SilhouetteGenerator', () => {
 		expect( signedArea( result.userData.silhouettePaths[ 0 ] ) ).toBeCloseTo( expectedArea, 4 );
 
 		// When onProgress calls handle.getPolygons()/getGeometry(), interim output must be a unioned
-		// silhouette (connected wedges merge into 1 loop instead of unmerged overlapping triangles).
+		// silhouette and preview union work must be folded back into the slots (still N - 1 unions total).
 		const previewGen = new SilhouetteGenerator();
 		previewGen.iterationTime = 0;
+		let previewUnionCalls = 0;
+		const basePreviewUnion = previewGen.unionPaths.bind( previewGen );
+		previewGen.unionPaths = ( a, b ) => {
+
+			previewUnionCalls ++;
+			return basePreviewUnion( a, b );
+
+		};
+
 		let checkedPreviews = 0;
-		runGenerator( previewGen, circle, {
+		const previewResult = runGenerator( previewGen, circle, {
 			onProgress: ( progress, handle ) => {
 
 				const polygons = handle.getPolygons();
@@ -358,6 +367,9 @@ describe( 'SilhouetteGenerator', () => {
 			},
 		} );
 		expect( checkedPreviews ).toBeGreaterThan( 0 );
+		expect( previewUnionCalls ).toBe( 15 );
+		expect( previewResult.userData.silhouettePaths ).toHaveLength( 1 );
+		expect( signedArea( previewResult.userData.silhouettePaths[ 0 ] ) ).toBeCloseTo( expectedArea, 4 );
 
 	} );
 

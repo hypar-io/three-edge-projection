@@ -53,10 +53,10 @@ function pointToLineDistance( point, lineStart, lineEnd ) {
 }
 
 /**
- * Simplifies a polygon using the Ramer-Douglas-Peucker algorithm
- * @param {Array} points Array of points with {x, y} properties
- * @param {number} tolerance Maximum distance a point can be from the simplified line
- * @returns {Array} Simplified array of points
+ * Simplifies a polygon using the Ramer-Douglas-Peucker algorithm.
+ * @param {Array<{ x: number, y: number }>} points Array of points with `x` and `y` coordinates.
+ * @param {number} tolerance Maximum distance a point can be from the simplified line.
+ * @returns {Array<{ x: number, y: number }>} Simplified array of points.
  */
 export function simplifyPolygon( points, tolerance ) {
 

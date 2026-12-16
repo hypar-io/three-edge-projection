@@ -1,7 +1,6 @@
 import { Paths64, Clipper, FillRule } from 'clipper2-js';
 import { ShapeGeometry, Vector3, Shape, Vector2, Triangle, ShapeUtils, BufferGeometry } from 'three';
 import { compressPoints } from './utils/compressPoints.js';
-import { simplifyPolygon } from './utils/simplifyPolygon.js';
 import { getSizeSortedTriList } from './utils/getSizeSortedTriList.js';
 import { getTriCount } from './utils/geometryUtils.js';
 
@@ -11,31 +10,6 @@ const _tri = /* @__PURE__ */ new Triangle();
 const _normal = /* @__PURE__ */ new Vector3();
 const _center = /* @__PURE__ */ new Vector3();
 const _vec = /* @__PURE__ */ new Vector3();
-
-function getSignedArea( points ) {
-
-	if ( points.length < 3 ) {
-
-		return 0;
-
-	}
-
-	const ox = points[ 0 ].x;
-	const oy = points[ 0 ].y;
-	let area = 0;
-	for ( let i = 1; i < points.length - 1; i ++ ) {
-
-		const ax = points[ i ].x - ox;
-		const ay = points[ i ].y - oy;
-		const bx = points[ i + 1 ].x - ox;
-		const by = points[ i + 1 ].y - oy;
-		area += ax * by - bx * ay;
-
-	}
-
-	return area * 0.5;
-
-}
 
 function convertPathToGeometry( path, scale ) {
 
@@ -163,9 +137,9 @@ export class SilhouetteGenerator {
 		this.doubleSided = false;
 
 		/**
-		 * Whether to sort triangles and project them large-to-small. In some cases this can cause
-		 * the performance to drop since the union operation is best performed with smooth, simple
-		 * edge shapes.
+		 * Whether to sort triangles and project them large-to-small. With pairwise union this
+		 * scrambles spatial triangle pairing and is typically slower while producing the same
+		 * silhouette, so leaving it `false` is recommended.
 		 * @type {boolean}
 		 */
 		this.sortTriangles = false;
@@ -176,7 +150,7 @@ export class SilhouetteGenerator {
 		 * @type {number}
 		 */
 		this.output = OUTPUT_MESH;
-		this.simplifyTolerance = null; // RDP simplification tolerance in native units (null = disabled)
+		this.simplifyTolerance = null; // Path simplification tolerance in native units (null = disabled)
 
 	}
 
@@ -260,6 +234,7 @@ export class SilhouetteGenerator {
 		// the same balanced pairwise union tree as a level-by-level merge.
 		const slots = [];
 		let cachedPreview = null;
+		let inFinalFold = false;
 
 		const triList = sortTriangles ?
 			getSizeSortedTriList( geometry ) :
@@ -280,11 +255,24 @@ export class SilhouetteGenerator {
 			}
 
 			let preview = null;
+			let top = - 1;
 			for ( let j = 0; j < slots.length; j ++ ) {
 
 				const slot = slots[ j ];
 				if ( ! slot ) continue;
 				preview = preview === null ? slot : this.unionPaths( preview, slot );
+				if ( ! inFinalFold ) {
+
+					slots[ j ] = null;
+					top = j;
+
+				}
+
+			}
+
+			if ( ! inFinalFold && preview !== null ) {
+
+				slots[ top ] = preview;
 
 			}
 
@@ -428,6 +416,7 @@ export class SilhouetteGenerator {
 		}
 
 		// Fold remaining power-of-two slots from smallest to largest into one outline
+		inFinalFold = true;
 		let activeSlotCount = 0;
 		for ( let i = 0; i < slots.length; i ++ ) {
 
@@ -486,7 +475,7 @@ export class SilhouetteGenerator {
 		// final compression pass to clean up duplicate and collinear points
 		overallPath.forEach( path => compressPoints( path ) );
 
-		// apply RDP simplification if enabled
+		// apply closed-ring path simplification if enabled
 		if ( this.simplifyTolerance !== null && this.simplifyTolerance > 0 ) {
 
 			const toleranceInIntSpace = this.simplifyTolerance * intScalar;
@@ -496,14 +485,14 @@ export class SilhouetteGenerator {
 				const originalPath = overallPath[ i ];
 				if ( originalPath.length > 2 ) {
 
-					const origArea = getSignedArea( originalPath );
-					const simplified = simplifyPolygon( originalPath, toleranceInIntSpace );
+					const origArea = Clipper.area( originalPath );
+					const simplified = Clipper.simplifyPath( originalPath, toleranceInIntSpace, true );
 					if ( simplified.length > 2 ) {
 
-						const simpArea = getSignedArea( simplified );
+						const simpArea = Clipper.area( simplified );
 						if ( ( origArea > 0 && simpArea > 0 ) || ( origArea < 0 && simpArea < 0 ) ) {
 
-							simplifiedPaths.push( Clipper.makePath( simplified.flatMap( p => [ p.x, p.y ] ) ) );
+							simplifiedPaths.push( simplified );
 
 						}
 

@@ -1,3 +1,6 @@
+/** @import { Mesh } from 'three' */
+/** @import { MeshBVH } from 'three-mesh-bvh' */
+/** @import { LineObjectsBVH } from './LineObjectsBVH.js' */
 import { isLineTriangleEdge } from './triangleLineUtils.js';
 import { trimToBeneathTriPlane } from './trimToBeneathTriPlane.js';
 import { getProjectedLineOverlap } from './getProjectedLineOverlap.js';
@@ -17,6 +20,15 @@ _tri.update = () => {
 
 };
 
+/**
+ * Tests edges in a `LineObjectsBVH` against a mesh's `MeshBVH` along the Y projection axis,
+ * appending occluded parameter intervals `[t0, t1]` into `hiddenOverlapMap` per edge index.
+ * @param {LineObjectsBVH} edgesBvh BVH built over the candidate line segments.
+ * @param {MeshBVH} bvh BVH for the occluding mesh geometry.
+ * @param {Mesh} mesh Occluding mesh providing geometry, `matrixWorld`, and `material.side`.
+ * @param {Array<Array<Array<number>>>} hiddenOverlapMap Per-edge list of occluded `[t0, t1]` ranges to append to.
+ * @returns {void}
+ */
 export function bvhcastEdges( edgesBvh, bvh, mesh, hiddenOverlapMap ) {
 
 	const { geometry, matrixWorld, material } = mesh;
