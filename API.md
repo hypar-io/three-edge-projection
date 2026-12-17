@@ -230,9 +230,9 @@ If `false` then only the triangles facing upwards are included in the silhouette
 sortTriangles: boolean
 ```
 
-Whether to sort triangles and project them large-to-small. In some cases this can cause
-the performance to drop since the union operation is best performed with smooth, simple
-edge shapes.
+Whether to sort triangles and project them large-to-small. With pairwise union this
+scrambles spatial triangle pairing and is typically slower while producing the same
+silhouette, so leaving it `false` is recommended.
 
 
 ### .output

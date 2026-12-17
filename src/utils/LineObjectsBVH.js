@@ -1,13 +1,28 @@
+/** @import { Line3 } from 'three' */
 import { BVH } from 'three-mesh-bvh';
+
+/**
+ * Bounding volume hierarchy over 3D line segments with vertically extended bounds
+ * for querying occluding triangles above each segment along the Y axis.
+ */
 export class LineObjectsBVH extends BVH {
 
+	/**
+	 * Line segments stored in this BVH.
+	 * @type {Array<Line3>}
+	 */
 	get lines() {
 
 		return this.primitiveBuffer;
 
 	}
 
-	constructor( lines, options ) {
+	/**
+	 * @param {Array<Line3>} lines Line segments to index.
+	 * @param {Object} [options={}] BVH construction options.
+	 * @param {number} [options.heightOffset=1e3] Vertical Y-axis extension added to each segment's max bound.
+	 */
+	constructor( lines, options = {} ) {
 
 		super( options );
 

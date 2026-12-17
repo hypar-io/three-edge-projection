@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { NodeIO } from '@gltf-transform/core'
 import { EXTMeshoptCompression, KHRONOS_EXTENSIONS } from '@gltf-transform/extensions'
@@ -83,7 +83,7 @@ const traverseNode = (node, parentMatrix, target) => {
     node.listChildren().forEach((child) => traverseNode(child, worldMatrix, target))
 }
 
-const loadMergedGeometry = async (glbPath) => {
+export const loadMergedGeometry = async (glbPath) => {
     console.log(`📦 Loading GLB from ${glbPath}...`)
     const loadStartTime = performance.now()
 
@@ -234,5 +234,7 @@ async function main() {
     }
 }
 
-main().catch(console.error)
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    main().catch(console.error)
+}
 
